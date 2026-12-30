@@ -41,9 +41,9 @@ jobs:
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           USE_METACULUS_PROXY: ${{ vars.USE_METACULUS_PROXY || 'false' }}
-          FORECAST_MODELS: ${{ vars.FORECAST_MODELS || 'gemini/gemini-2.5-flash,groq/llama-3.3-70b-versatile' }}
-          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL || 'gemini/gemini-2.5-flash' }}
-          ENSEMBLE_RUNS_PER_MODEL: ${{ vars.ENSEMBLE_RUNS_PER_MODEL || '2' }}
+          FORECAST_MODELS: ${{ vars.FORECAST_MODELS || 'gemini/gemini-3.5-flash-lite,groq/llama-3.3-70b-versatile' }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL || 'gemini/gemini-3.5-flash-lite' }}
+          ENSEMBLE_RUNS_PER_MODEL: ${{ vars.ENSEMBLE_RUNS_PER_MODEL || '3' }}
           MAX_COST_PER_RUN_USD: ${{ vars.MAX_COST_PER_RUN_USD || '2.00' }}
         run: |
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then

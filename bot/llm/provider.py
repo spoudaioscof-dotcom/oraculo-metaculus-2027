@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 # Approximate USD cost per 1M tokens (input, output) for conservative budget tracking
 APPROX_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash": (0.15, 0.60),
+    "gemini-3.8-flash": (0.15, 0.60),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.0-flash": (0.10, 0.40),
@@ -256,6 +259,29 @@ class LLMClient:
             cost_usd=cost,
         )
 
+    def _discover_gemini_fallback(self) -> list[str]:
+        """Query Gemini API for active generateContent flash models if a configured ID is 404."""
+        fallbacks = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"]
+        try:
+            r = self._http.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": self.config.gemini_api_key, "pageSize": 50},
+            )
+            if r.is_success:
+                discovered: list[str] = []
+                for m in r.json().get("models") or []:
+                    methods = m.get("supportedGenerationMethods") or []
+                    name = str(m.get("name") or "").replace("models/", "")
+                    if "generateContent" in methods and "flash" in name.lower() and "tts" not in name.lower() and "image" not in name.lower():
+                        discovered.append(name)
+                if discovered:
+                    # Prefer newest flash / flash-lite models first
+                    discovered.sort(reverse=True)
+                    return discovered[:4]
+        except Exception as exc:
+            logger.debug("Gemini model discovery skipped: %s", exc)
+        return fallbacks
+
     def _call_gemini(
         self,
         model_id: str,
@@ -267,7 +293,6 @@ class LLMClient:
         if not self.config.gemini_api_key:
             raise RuntimeError("Missing GEMINI_API_KEY / GOOGLE_API_KEY")
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
         payload: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -278,28 +303,50 @@ class LLMClient:
         if system_prompt:
             payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
 
-        r = self._http.post(url, params={"key": self.config.gemini_api_key}, json=payload)
-        r.raise_for_status()
-        data = r.json()
+        candidate_ids = [model_id]
+        tried: set[str] = set()
+        last_404: httpx.HTTPStatusError | None = None
 
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise RuntimeError(f"Gemini returned no candidates: {str(data)[:300]}")
-        parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
+        while candidate_ids:
+            curr_id = candidate_ids.pop(0)
+            if curr_id in tried:
+                continue
+            tried.add(curr_id)
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{curr_id}:generateContent"
+            r = self._http.post(url, params={"key": self.config.gemini_api_key}, json=payload)
+            if r.status_code == 404:
+                last_404 = httpx.HTTPStatusError("404", request=r.request, response=r)
+                logger.warning("Gemini model '%s' returned 404; discovering active fallback model...", curr_id)
+                if len(tried) == 1:
+                    for fb in self._discover_gemini_fallback():
+                        if fb not in tried:
+                            candidate_ids.append(fb)
+                continue
+            r.raise_for_status()
+            data = r.json()
 
-        meta = data.get("usageMetadata") or {}
-        in_tok = int(meta.get("promptTokenCount") or 0)
-        out_tok = int(meta.get("candidatesTokenCount") or 0)
-        cost = estimate_cost_usd(f"gemini/{model_id}", in_tok, out_tok)
+            candidates = data.get("candidates") or []
+            if not candidates:
+                raise RuntimeError(f"Gemini returned no candidates: {str(data)[:300]}")
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
 
-        return LLMResponse(
-            text=text,
-            model=f"gemini/{model_id}",
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            cost_usd=cost,
-        )
+            meta = data.get("usageMetadata") or {}
+            in_tok = int(meta.get("promptTokenCount") or 0)
+            out_tok = int(meta.get("candidatesTokenCount") or 0)
+            cost = estimate_cost_usd(f"gemini/{curr_id}", in_tok, out_tok)
+
+            return LLMResponse(
+                text=text,
+                model=f"gemini/{curr_id}",
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_usd=cost,
+            )
+
+        if last_404 is not None:
+            raise last_404
+        raise RuntimeError(f"No working Gemini model found for '{model_id}'")
 
     def _call_anthropic(
         self,

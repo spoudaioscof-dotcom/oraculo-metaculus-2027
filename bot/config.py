@@ -63,11 +63,11 @@ class BotConfig:
     forecast_models: list[str] = field(
         default_factory=lambda: _env_list(
             "FORECAST_MODELS",
-            ["gemini/gemini-2.5-flash", "groq/llama-3.3-70b-versatile"],
+            ["gemini/gemini-3.5-flash", "gemini/gemini-3.5-flash-lite", "groq/llama-3.3-70b-versatile"],
         )
     )
     research_model: str = field(
-        default_factory=lambda: os.getenv("RESEARCH_MODEL", "gemini/gemini-2.5-flash").strip()
+        default_factory=lambda: os.getenv("RESEARCH_MODEL", "gemini/gemini-3.5-flash-lite").strip()
     )
     ensemble_runs_per_model: int = field(
         default_factory=lambda: max(1, int(os.getenv("ENSEMBLE_RUNS_PER_MODEL", "2")))
