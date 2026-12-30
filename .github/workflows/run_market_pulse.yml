@@ -1,0 +1,66 @@
+name: Oraculo AB — Market Pulse Q1 2027 ($7,000 Financial Markets Pool)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tournament_slug:
+        description: "Market Pulse slug (update if Metaculus uses a different slug for Q1 2027)"
+        type: string
+        default: "market-pulse-27q1"
+      dry_run:
+        description: "Run in dry-run mode"
+        type: boolean
+        default: false
+  schedule:
+    # Runs once daily at 14:30 UTC (after US market open) and updates open market questions every 24h
+    - cron: "30 14 * * *"
+
+concurrency:
+  group: oraculo-market-pulse
+  cancel-in-progress: false
+
+jobs:
+  forecast_market_pulse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run Oráculo AB on Market Pulse
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          USE_METACULUS_PROXY: ${{ vars.USE_METACULUS_PROXY || 'false' }}
+          FORECAST_MODELS: ${{ vars.FORECAST_MODELS || 'gemini/gemini-2.5-flash,groq/llama-3.3-70b-versatile' }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL || 'gemini/gemini-2.5-flash' }}
+          ENSEMBLE_RUNS_PER_MODEL: ${{ vars.ENSEMBLE_RUNS_PER_MODEL || '2' }}
+          MAX_COST_PER_RUN_USD: ${{ vars.MAX_COST_PER_RUN_USD || '1.50' }}
+        run: |
+          SLUG="${{ github.event.inputs.tournament_slug || 'market-pulse-27q1' }}"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            python main.py --tournament "$SLUG" --reforecast-hours 23 --dry-run --limit 20 --save-run runs/last_market_pulse.json
+          else
+            python main.py --tournament "$SLUG" --reforecast-hours 23 --submit --limit 20 --save-run runs/last_market_pulse.json
+          fi
+      - name: Upload run log artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-pulse-run-log
+          path: runs/last_market_pulse.json
+          if-no-files-found: ignore
+          retention-days: 14

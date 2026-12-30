@@ -1,0 +1,61 @@
+name: Oraculo AB — MiniBench ($1k Bi-Weekly + Top 5% LLM Credits)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run in dry-run mode (do not submit)"
+        type: boolean
+        default: false
+  schedule:
+    # Runs every 30 minutes (offset off the hour to avoid peak GitHub Actions jitter)
+    - cron: "11,41 * * * *"
+
+concurrency:
+  group: oraculo-minibench
+  cancel-in-progress: false
+
+jobs:
+  forecast_minibench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run Oráculo AB on MiniBench
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          USE_METACULUS_PROXY: ${{ vars.USE_METACULUS_PROXY || 'false' }}
+          FORECAST_MODELS: ${{ vars.FORECAST_MODELS || 'gemini/gemini-2.5-flash,groq/llama-3.3-70b-versatile' }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL || 'gemini/gemini-2.5-flash' }}
+          ENSEMBLE_RUNS_PER_MODEL: ${{ vars.ENSEMBLE_RUNS_PER_MODEL || '2' }}
+          MAX_COST_PER_RUN_USD: ${{ vars.MAX_COST_PER_RUN_USD || '1.50' }}
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            python main.py --tournament minibench --dry-run --limit 15 --save-run runs/last_minibench.json
+          else
+            python main.py --tournament minibench --submit --limit 15 --save-run runs/last_minibench.json
+          fi
+      - name: Upload run log artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minibench-run-log
+          path: runs/last_minibench.json
+          if-no-files-found: ignore
+          retention-days: 14
